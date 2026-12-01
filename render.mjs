@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SLUG = /^[a-z0-9][a-z0-9-]*$/;
-const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
 const str = (v) => typeof v === 'string' && v.trim();
 const arr = (v) => (Array.isArray(v) ? v : []);
 

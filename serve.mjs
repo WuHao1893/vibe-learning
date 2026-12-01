@@ -14,9 +14,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import readline from 'node:readline';
-import { spawn, execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
+import { startCodex } from './backends/codex.mjs';
+import { openBrowser } from './runtime.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
 const ROOT = process.env.VIBE_LEARNING_HOME || process.env.VISUAL_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
@@ -30,7 +32,7 @@ const APP = 'vibe-learning';
 // 旧版本的服务也认，好把它换掉
 const OLD_APPS = ['visual-learning'];
 // 服务自己的代码改过，打开时就重启服务
-const CODE = String(Math.max(...['serve.mjs', 'render.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+const CODE = HERE + ':' + String(Math.max(...['serve.mjs', 'render.mjs', 'runtime.mjs', 'backends/codex.mjs', 'backends/files.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
 
 const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -40,6 +42,7 @@ const MAX_FILE = 512 * 1024;
 const DEFAULT_LEARNER = '没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let shutdown;
 const cmd = process.argv[2] ?? '';
 if (cmd === 'run') serve();
 else if (cmd === 'stop') await stop();
@@ -73,7 +76,8 @@ async function open(slug) {
   if (!st) {
     fs.mkdirSync(ROOT, { recursive: true });
     const log = fs.openSync(LOG_FILE, 'a');
-    spawn(process.execPath, [SELF, 'run'], { detached: true, stdio: ['ignore', log, log] }).unref();
+    spawn(process.execPath, [SELF, 'run'], { detached: true, windowsHide: true, stdio: ['ignore', log, log] }).unref();
+    fs.closeSync(log);
     for (let i = 0; i < 50 && !st; i++) {
       await sleep(100);
       st = await status();
@@ -84,7 +88,7 @@ async function open(slug) {
     }
   }
   const url = BASE + '/' + (slug ? slug + '/' : '');
-  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
+  openBrowser(url);
   console.log(`Vibe Learning：${url}`);
 }
 
@@ -94,7 +98,10 @@ async function stop(quiet) {
     if (!quiet) console.log('服务没在运行。');
     return;
   }
-  try { process.kill(st.pid); } catch { /* 已经退出 */ }
+  try {
+    const r = await fetch(BASE + '/api/shutdown', { method: 'POST', headers: { Origin: BASE, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(2000) });
+    if (!r.ok) process.kill(st.pid); // 兼容没有关闭接口的上游旧服务。
+  } catch { try { process.kill(st.pid); } catch { /* 已经退出 */ } }
   for (let i = 0; i < 30 && (await status()); i++) await sleep(100);
   if (!quiet) console.log('服务已关闭。');
 }
@@ -113,6 +120,11 @@ function serve() {
     process.exit(1);
   });
   server.listen(PORT, HOST, () => console.log(`${new Date().toISOString()} Vibe Learning 已启动：${BASE}/（数据目录 ${ROOT}）`));
+  shutdown = () => {
+    for (const set of RUNS.values()) for (const run of set) run.kill();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
 }
 
 async function handle(req, res) {
@@ -123,7 +135,7 @@ async function handle(req, res) {
     if (req.method !== 'DELETE' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'type' });
   }
   const url = new URL(req.url, BASE);
-  if (url.pathname === '/__vl') return json(res, 200, { app: APP, pid: process.pid, code: CODE });
+  if (url.pathname === '/__vl') return json(res, 200, { app: APP, pid: process.pid, code: CODE, backend: backend(), root: ROOT });
   // 页面用的几个开源库（Markdown、清理 HTML、公式），放在本机，不从网上取
   if (url.pathname.startsWith('/_vendor/') && req.method === 'GET') return sendVendor(res, url.pathname.slice(9));
   const parts = url.pathname.split('/').filter(Boolean);
@@ -138,6 +150,11 @@ async function handle(req, res) {
     return html(res, homePage(id));
   }
   if (parts[0] === 'api') {
+    if (req.method === 'POST' && parts[1] === 'shutdown') {
+      json(res, 200, { ok: true });
+      setTimeout(() => shutdown(), 20);
+      return;
+    }
     if (req.method === 'GET' && parts[1] === 'home') return json(res, 200, homeData());
     if (req.method === 'POST' && parts[1] === 'new') return newTopic(req, res);
     if (req.method === 'DELETE' && parts[1] === 'project') return deleteTopic(res, url.searchParams.get('slug'));
@@ -331,7 +348,7 @@ function docFile(data, docPath) {
 }
 
 function readJson(f) {
-  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
 }
 
 function writeJson(f, v) {
@@ -482,12 +499,15 @@ function settings() {
   const s = readJson(path.join(ROOT, 'settings.json'));
   return s && typeof s === 'object' ? s : {};
 }
+function backend() {
+  return process.env.VIBE_LEARNING_BACKEND || settings().backend || (process.platform === 'win32' ? 'codex' : 'claude');
+}
 // topic.json 的 sources 里写的、确实存在的文件夹（是文件就用它所在的文件夹）
 function sourceDirs(cwd) {
   const topic = readJson(path.join(cwd, 'topic.json'));
   const out = new Set();
   for (const s of Array.isArray(topic?.sources) ? topic.sources : []) {
-    const p = typeof s?.path === 'string' ? s.path.replace(/^~(?=\/|$)/, os.homedir()) : '';
+    const p = typeof s?.path === 'string' ? s.path.replace(/^~(?=[\\/]|$)/, os.homedir()) : '';
     if (!p || !path.isAbsolute(p)) continue;
     try { out.add(fs.statSync(p).isDirectory() ? p : path.dirname(p)); } catch { /* 不在了 */ }
   }
@@ -505,7 +525,12 @@ function runAgent(opts) {
   run.done.then(() => { set.delete(run); if (!set.size && RUNS.get(opts.cwd) === set) RUNS.delete(opts.cwd); });
   return run;
 }
-function startAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
+function startAgent(opts) {
+  if (backend() === 'codex') return startCodex({ ...opts, settings: settings(), sources: sourceDirs(opts.cwd) });
+  if (backend() === 'claude' && process.platform !== 'win32') return startClaude(opts);
+  return { done: Promise.resolve({ error: 'unsupported_backend', message: 'Windows 版本目前支持 Codex；Claude Code 和 DeepSeek Harness 尚未接入。', text: '' }), kill() {} };
+}
+function startClaude({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
   const env = { ...process.env };
   for (const k of SESSION_ENV) delete env[k];
   const t = CLAUDE_TOOLS[tools];

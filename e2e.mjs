@@ -3,10 +3,12 @@
 // 会真的问一次、开一次题，花学习者的额度。用临时数据目录另起一个服务来测，见 AGENTS.md。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { findBrowser, killTree } from './runtime.mjs';
 const [base, q, outDir, waitSec = '150'] = process.argv.slice(2);
-const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chrome = findBrowser();
+if (!chrome) throw new Error('找不到 Chrome 或 Edge，请用 CHROME 指定浏览器路径。');
 const prof = fs.mkdtempSync(outDir + '/prof-');
-const p = spawn(chrome, ['--headless=new', '--remote-debugging-port=9333', '--user-data-dir=' + prof, '--window-size=1500,950', 'about:blank'], { stdio: 'ignore' });
+const p = spawn(chrome, ['--headless=new', '--remote-debugging-port=9333', '--user-data-dir=' + prof, '--window-size=1500,950', 'about:blank'], { windowsHide: true, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let tabs;
 for (let i = 0; i < 50; i++) { try { tabs = await (await fetch('http://127.0.0.1:9333/json')).json(); if (tabs.length) break; } catch {} await sleep(200); }
@@ -17,6 +19,7 @@ ws.addEventListener('message', (m) => { const o = JSON.parse(m.data); if (o.id &
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }))?.result?.value;
 const shot = async (name) => { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(outDir + '/' + name + '.png', Buffer.from(r.data, 'base64')); };
+try {
 await send('Page.enable'); await send('Runtime.enable');
 await send('Page.navigate', { url: base + '/' });
 await sleep(1500);
@@ -31,9 +34,15 @@ for (;;) {
   const st = await ev(`JSON.stringify({pending:!!document.getElementById('pending'),qa:document.querySelectorAll('#main .qa').length,status:document.getElementById('ask-status').textContent,title:document.title})`);
   const o = JSON.parse(st || '{}');
   if (!o.pending && o.qa > 0) { console.log('answered in', Math.round((Date.now() - t0) / 1000), 's', st); break; }
-  if (Date.now() - t0 > Number(waitSec) * 1000) { console.log('timeout', st); break; }
+  if (Date.now() - t0 > Number(waitSec) * 1000) throw new Error('Answer timed out: ' + st);
 }
 await sleep(4000);
 await shot('e2e-3-done');
 console.log('final:', await ev(`JSON.stringify({title:document.title,crumb:document.getElementById('crumbs').textContent,figs:document.querySelectorAll('#main .view-fig').length,starters:document.querySelectorAll('.fq').length})`));
-ws.close(); p.kill(); fs.rmSync(prof, { recursive: true, force: true });
+} finally {
+  try { ws.send(JSON.stringify({ id: ++id, method: 'Browser.close' })); } catch {}
+  if (p.exitCode == null) await Promise.race([new Promise((resolve) => p.once('close', resolve)), sleep(5000)]);
+  ws.close();
+  if (p.exitCode == null) killTree(p);
+  fs.rmSync(prof, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+}

@@ -6,6 +6,8 @@
 
 学习者用中文，回复也用中文，用大白话，少用缩写和行话。
 
+**此 fork 的 Windows/Codex 适配**：先读 `docs/windows-codex.md`。Windows 默认走 `backends/codex.mjs`，使用 app-server；下文关于 Mac 图标、`claude -p` 和 Claude 工具权限描述的是保留的上游实现。Windows 安装入口是 `install.ps1`，安装收尾是 `windows/setup.mjs`；系统差异在 `runtime.mjs`。只实现 Codex，不把后续计划中的 Windows Claude Code 或 DeepSeek Harness 写成已支持。新增行为先跑 `npm test`，再用 `check.mjs` 和隔离的真实提问验证。
+
 ## 一分钟了解
 
 一个在自己电脑上运行的学习小产品。学习者在首页写一句想学的，AI 回答，每个回答配一张 AI 自己画的图（SVG），帮他在脑子里搭起模型；讲的是有先后的事，这张图分几页亮出来，边讲边画：每页出一个变化，讲它的话就画在图里、挨着它（`answer-spec.md`「一步步翻」）。回答里哪段没懂，选中它接着问，问答挂在旁边的备注里，备注还能展开成整页；左边的目录、顶上的地图记着一路是怎么问下来的。想检查自己懂没懂，点白框右上角的图标开一页复述，用自己的话讲，AI 把他讲的模型画出来、和正确的对比、改正；改好的图可以收进首页的「思维模型」。
