@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { codexCommand } from '../runtime.mjs';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA = process.env.VIBE_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
+const DATA = path.resolve(process.env.VIBE_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning'));
 const PORT = process.env.VIBE_LEARNING_PORT || '4178';
 const codex = codexCommand();
 const version = execFileSync(codex.file, [...codex.args, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).trim();
@@ -30,7 +30,9 @@ const runPowerShell = (code) => execFileSync('powershell.exe', ['-NoProfile', '-
 const desktop = process.env.VIBE_LEARNING_DESKTOP || runPowerShell("[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Environment]::GetFolderPath('DesktopDirectory')").trim();
 fs.mkdirSync(desktop, { recursive: true });
 const link = path.join(desktop, 'Vibe Learning.lnk');
+const launchFile = path.join(DATA, 'launch.ps1');
 const launch = [
+  "$ErrorActionPreference = 'Stop'",
   `$env:PATH = ${ps(process.env.PATH || process.env.Path || '')}`,
   `$env:VIBE_LEARNING_HOME = ${ps(DATA)}`,
   `$env:VIBE_LEARNING_PORT = ${ps(PORT)}`,
@@ -39,17 +41,22 @@ const launch = [
   ...(process.env.VIBE_LEARNING_NO_BROWSER ? ["$env:VIBE_LEARNING_NO_BROWSER = '1'"] : []),
   `& ${ps(process.execPath)} ${ps(path.join(HERE, 'serve.mjs'))}`,
 ].join('\n');
-// EncodedCommand 用 UTF-16LE，包含中文、空格和单引号的安装路径都能启动。
+// .lnk 的 Arguments 会截断长命令。启动内容单独存盘，BOM 兼容 PowerShell 5.1 中文路径。
+fs.writeFileSync(launchFile, '\uFEFF' + launch + '\n', 'utf8');
+const shortcutArgs = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launchFile}"`;
 runPowerShell([
   "$ErrorActionPreference = 'Stop'",
   "$shell = New-Object -ComObject WScript.Shell",
   `$link = $shell.CreateShortcut(${ps(link)})`,
   "$link.TargetPath = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
-  `$link.Arguments = ${ps('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + encode(launch))}`,
+  `$expectedArguments = ${ps(shortcutArgs)}`,
+  '$link.Arguments = $expectedArguments',
   `$link.WorkingDirectory = ${ps(HERE)}`,
   "$link.Description = 'Vibe Learning'",
   '$link.WindowStyle = 7',
   '$link.Save()',
+  `$saved = $shell.CreateShortcut(${ps(link)})`,
+  "if ($saved.Arguments -ne $expectedArguments) { throw 'Windows truncated the shortcut arguments. Use a shorter VIBE_LEARNING_HOME path.' }",
 ].join('\n'));
 console.log(`桌面快捷方式：${link}`);
 if (!process.env.VIBE_LEARNING_NO_OPEN) execFileSync(process.execPath, [path.join(HERE, 'serve.mjs')], { stdio: 'inherit', windowsHide: true });

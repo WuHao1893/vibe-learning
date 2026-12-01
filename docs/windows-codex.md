@@ -24,7 +24,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 更新时执行安装目录里的 `install.ps1`。它默认从此 fork 的 main 分支更新程序，保留 `~/.vibe-learning/` 的学习记录和设置。Git checkout 的更新只允许 fast-forward；普通安装会复制新文件，不删除学习数据。不要把上游 Mac 安装脚本作为 Windows 更新入口。
 
-特殊 CLI 路径用 `VIBE_LEARNING_CODEX` 指向 `codex.exe` 或 npm 包的 `bin/codex.js`，不使用 `.cmd` 或 `.ps1` 作为子进程。npm 的普通安装会自动找到 JS 入口，不经过 shell。桌面快捷方式记录安装时的 Node 和 PATH，迁移程序或 CLI 后重新执行 `node setup.mjs`。
+特殊 CLI 路径用 `VIBE_LEARNING_CODEX` 指向 `codex.exe` 或 npm 包的 `bin/codex.js`，不使用 `.cmd` 或 `.ps1` 作为子进程。npm 的普通安装会自动找到 JS 入口，不经过 shell。桌面快捷方式指向数据目录里的 `launch.ps1`，其中记录安装时的 Node 和 PATH；脚本采用 UTF-8 BOM，兼容 PowerShell 5.1 的中文路径，也避免长 PATH 导致快捷方式参数截断。迁移程序或 CLI 后重新执行 `node setup.mjs`。
 
 ## 设置
 
@@ -54,7 +54,7 @@ node check.mjs <测试项目目录>
 node e2e.mjs http://127.0.0.1:4188 '<学习问题>' <截图目录> 180
 ```
 
-`npm test` 不花模型额度，验证增量文本、完成兜底、工具调用、错误、取消、超时和文件边界。`check.mjs` 自动寻找 Chrome 或 Edge，并验证四种窗口尺寸的图解与交互。`e2e.mjs` 会调用真实 Codex，使用独立的数据目录和端口，避免写入日常学习记录。
+`npm test` 不花模型额度，验证增量文本、完成兜底、工具调用、错误、取消、超时和文件边界；Windows 上还检查长 PATH、中文及单引号路径下的快捷方式参数和启动脚本完整性。`check.mjs` 自动寻找 Chrome 或 Edge，并验证四种窗口尺寸的图解与交互。`e2e.mjs` 会调用真实 Codex，使用独立的数据目录和端口，避免写入日常学习记录。
 
 安装测试示例：先设置 `VIBE_LEARNING_HOME` 为临时数据目录、`VIBE_LEARNING_DESKTOP` 为临时桌面目录，然后运行 `install.ps1 -Source <checkout> -Destination <临时技能目录> -NoOpen`。测试完成后只删除这次创建的临时目录。
 

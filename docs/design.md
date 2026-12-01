@@ -8,7 +8,7 @@
 
 学习会话关闭 shell、补丁、MCP、插件、子智能体等入口。读材料和保存笔记由本机服务提供专用文件工具，校验实际路径，拒绝越界和通过目录链接写出项目。可写范围始终是项目的 `files/`。上网查询仍使用 Codex 的网页搜索。Windows 的停止操作清理 Codex 子进程树，避免 npm 包启动的原生进程遗留。
 
-Windows 用 PowerShell 安装和桌面快捷方式启动，不要求 Bash、WSL、管理员权限或 Claude Code。快捷方式通过 UTF-16LE 编码传递命令，支持中文和空格路径。后续 Claude Code、DeepSeek Harness 可按同一后端接口增加，本轮没有实现它们。
+Windows 用 PowerShell 安装和桌面快捷方式启动，不要求 Bash、WSL、管理员权限或 Claude Code。启动脚本保存在数据目录的 `launch.ps1`，使用 UTF-8 BOM 支持 PowerShell 5.1 的中文路径；快捷方式只传脚本路径，避免完整 PATH 编码后超出快捷方式参数长度限制。安装后重新读取快捷方式，确认参数没有被截断。后续 Claude Code、DeepSeek Harness 可按同一后端接口增加，本轮没有实现它们。
 
 Vibe Learning 的页面和回答为什么是现在这样。多数是在真实使用里看了效果以后定下来的。改页面前先看这里，别把试过、去掉了的东西加回来。
 
